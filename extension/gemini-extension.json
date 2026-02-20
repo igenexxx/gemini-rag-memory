@@ -1,0 +1,11 @@
+{
+  "name": "rag-memory",
+  "version": "1.0.0",
+  "description": "Provides RAG tools via MCP",
+  "mcpServers": {
+    "memory-server": {
+      "transport": "sse",
+      "url": "http://localhost:8080/sse"
+    }
+  }
+}
