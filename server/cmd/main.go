@@ -2,117 +2,200 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
+	"strings"
+	"sync"
 
-	// Chroma v2 API
-	chroma "github.com/amikos-tech/chroma-go/pkg/api/v2"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
 
-const CollectionName = "gemini_coding_memory"
+type Memory struct {
+	ID       string `json:"id"`
+	Content  string `json:"content"`
+	Scope    string `json:"scope"`
+	TargetID string `json:"target_id"`
+	Tags     string `json:"tags"`
+}
+
+var (
+	memoryStore = make(map[string]Memory)
+	mu          sync.Mutex
+	dbFile      = "memory.json"
+)
+
+func loadMemory() {
+	mu.Lock()
+	defer mu.Unlock()
+	data, err := os.ReadFile(dbFile)
+	if err == nil {
+		if err := json.Unmarshal(data, &memoryStore); err != nil {
+			log.Printf("Error unmarshaling memory: %v", err)
+		}
+	}
+}
+
+func saveMemoryToFile() {
+	data, err := json.MarshalIndent(memoryStore, "", "  ")
+	if err != nil {
+		log.Printf("Error marshaling memory: %v", err)
+		return
+	}
+	if err := os.WriteFile(dbFile, data, 0644); err != nil {
+		log.Printf("Error writing memory file: %v", err)
+	}
+}
 
 func main() {
-	chromaURL := os.Getenv("CHROMA_URL")
-	if chromaURL == "" {
-		chromaURL = "http://localhost:8000"
-	}
+	// For stdio transport, we must use stderr for logging to avoid polluting stdout
+	log.SetOutput(os.Stderr)
+	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	loadMemory()
 
-	// Клиент Chroma v2
-	client, err := chroma.NewHTTPClient(chroma.WithBaseURL(chromaURL))
-	if err != nil {
-		log.Fatalf("Error creating client: %s \n", err)
-	}
+	s := server.NewMCPServer("MemoryArchitect RAG", "2.2.0")
 
-	ctx := context.Background()
-	col, err := client.GetOrCreateCollection(ctx, CollectionName)
-	if err != nil {
-		log.Printf("Warning: Collection init issue: %v", err)
-	}
-
-	s := server.NewMCPServer("Gemini Memory RAG", "1.0.0", server.WithLogging())
-
-	// --- TOOL: Rag Save ---
-	s.AddTool(mcp.NewTool("rag_save",
-		mcp.WithDescription("Save a coding rule or error fix to ChromaDB."),
-		mcp.WithString("content", mcp.Required(), mcp.Description("Content")),
-		mcp.WithString("tags", mcp.DefaultString("general"), mcp.Description("Tags")),
-		mcp.WithString("project_id", mcp.DefaultString("global"), mcp.Description("Project ID")),
+	// --- TOOL: save_memory ---
+	s.AddTool(mcp.NewTool("save_memory",
+		mcp.WithDescription("Save a memory with scope and target_id."),
+		mcp.WithString("content", mcp.Required(), mcp.Description("Memory content")),
+		mcp.WithString("scope", mcp.Required(), mcp.Description("Scope: task, project, or global")),
+		mcp.WithString("target_id", mcp.Description("Task ID, project name, or empty for global")),
+		mcp.WithString("tags", mcp.Description("Comma-separated tags")),
 	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		
-		var content, tags, pid string
-		// Безопасное приведение типов для map[string]interface{}
-		if args, ok := request.Params.Arguments.(map[string]interface{}); ok {
-			content, _ = args["content"].(string)
-			tags, _ = args["tags"].(string)
-			pid, _ = args["project_id"].(string)
-		} else {
-			return mcp.NewToolResultError("Invalid arguments format"), nil
+		args, ok := request.Params.Arguments.(map[string]interface{})
+		if !ok {
+			return mcp.NewToolResultError("Invalid arguments"), nil
 		}
+
+		content, _ := args["content"].(string)
+		scope, _ := args["scope"].(string)
+		targetID, _ := args["target_id"].(string)
+		tags, _ := args["tags"].(string)
 
 		id := uuid.New().String()
-
-		// Chroma v2 Add
-		err := col.Add(ctx,
-			chroma.WithIDs(chroma.DocumentID(id)), 
-			chroma.WithTexts(content),
-			chroma.WithMetadatas(
-				chroma.NewDocumentMetadata(
-					chroma.NewStringAttribute("tags", tags),
-					chroma.NewStringAttribute("project_id", pid),
-				),
-			),
-		)
-
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("DB Error: %v", err)), nil
+		mu.Lock()
+		memoryStore[id] = Memory{
+			ID:       id,
+			Content:  content,
+			Scope:    scope,
+			TargetID: targetID,
+			Tags:     tags,
 		}
-		return mcp.NewToolResultText(fmt.Sprintf("Saved to memory (ID: %s)", id)), nil
+		saveMemoryToFile()
+		mu.Unlock()
+
+		return mcp.NewToolResultText(fmt.Sprintf("Memory saved (ID: %s, Scope: %s)", id, scope)), nil
 	})
 
-	// --- TOOL: Rag Query ---
-	s.AddTool(mcp.NewTool("rag_query",
-		mcp.WithDescription("Search ChromaDB for relevant memories."),
+	// --- TOOL: query_memory ---
+	s.AddTool(mcp.NewTool("query_memory",
+		mcp.WithDescription("Search memories by query and optional scope/target_id."),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Search query")),
+		mcp.WithString("scope", mcp.Description("Filter by scope")),
+		mcp.WithString("target_id", mcp.Description("Filter by target_id")),
 	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		
-		var query string
-		if args, ok := request.Params.Arguments.(map[string]interface{}); ok {
-			query, _ = args["query"].(string)
+		args, ok := request.Params.Arguments.(map[string]interface{})
+		if !ok {
+			return mcp.NewToolResultError("Invalid arguments"), nil
 		}
 
-		qr, err := col.Query(ctx,
-			chroma.WithQueryTexts(query),
-			chroma.WithNResults(3),
-			chroma.WithInclude(chroma.IncludeDocuments, chroma.IncludeMetadatas),
-		)
-		
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Query Error: %v", err)), nil
+		query, _ := args["query"].(string)
+		scope, _ := args["scope"].(string)
+		targetID, _ := args["target_id"].(string)
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		var found []string
+		for _, mem := range memoryStore {
+			if scope != "" && mem.Scope != scope {
+				continue
+			}
+			if targetID != "" && mem.TargetID != targetID {
+				continue
+			}
+			if strings.Contains(strings.ToLower(mem.Content), strings.ToLower(query)) ||
+				strings.Contains(strings.ToLower(mem.Tags), strings.ToLower(query)) {
+				found = append(found, fmt.Sprintf("- [%s] %s", mem.Scope, mem.Content))
+			}
 		}
 
-		docsGroups := qr.GetDocumentsGroups()
-		if len(docsGroups) == 0 || len(docsGroups[0]) == 0 {
+		if len(found) == 0 {
 			return mcp.NewToolResultText("No relevant memories found."), nil
 		}
 
-		resp := "Found memories:\n"
-		for _, doc := range docsGroups[0] {
-			resp += fmt.Sprintf("- %s\n", doc)
-		}
-		
-		// FIX: Добавлено ", nil" (возврат ошибки)
+		resp := "💡 [Memory Recalled]:\n" + strings.Join(found, "\n")
 		return mcp.NewToolResultText(resp), nil
 	})
 
-	log.Println("🚀 MCP Server running on :8080/sse")
-	
-	// Запуск SSE
-	sseServer := server.NewSSEServer(s)
-	if err := sseServer.Start(":8080"); err != nil {
-		log.Fatal(err)
+	// --- TOOL: get_all_memories ---
+	s.AddTool(mcp.NewTool("get_all_memories",
+		mcp.WithDescription("Retrieve all memories for a specific scope and target_id."),
+		mcp.WithString("scope", mcp.Required(), mcp.Description("Scope: task, project, or global")),
+		mcp.WithString("target_id", mcp.Required(), mcp.Description("Task ID or project name")),
+	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args, ok := request.Params.Arguments.(map[string]interface{})
+		if !ok {
+			return mcp.NewToolResultError("Invalid arguments"), nil
+		}
+
+		scope, _ := args["scope"].(string)
+		targetID, _ := args["target_id"].(string)
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		var found []string
+		for _, mem := range memoryStore {
+			if mem.Scope == scope && mem.TargetID == targetID {
+				found = append(found, fmt.Sprintf("- %s", mem.Content))
+			}
+		}
+
+		if len(found) == 0 {
+			return mcp.NewToolResultText("No memories found for this scope/target."), nil
+		}
+
+		resp := fmt.Sprintf("Memories for %s (%s):\n", scope, targetID) + strings.Join(found, "\n")
+		return mcp.NewToolResultText(resp), nil
+	})
+
+	// --- TOOL: delete_memories ---
+	s.AddTool(mcp.NewTool("delete_memories",
+		mcp.WithDescription("Delete all memories for a specific scope and target_id."),
+		mcp.WithString("scope", mcp.Required(), mcp.Description("Scope to delete")),
+		mcp.WithString("target_id", mcp.Required(), mcp.Description("Target ID to delete")),
+	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args, ok := request.Params.Arguments.(map[string]interface{})
+		if !ok {
+			return mcp.NewToolResultError("Invalid arguments"), nil
+		}
+
+		scope, _ := args["scope"].(string)
+		targetID, _ := args["target_id"].(string)
+
+		mu.Lock()
+		var toDelete []string
+		for id, mem := range memoryStore {
+			if mem.Scope == scope && mem.TargetID == targetID {
+				toDelete = append(toDelete, id)
+			}
+		}
+		for _, id := range toDelete {
+			delete(memoryStore, id)
+		}
+		saveMemoryToFile()
+		mu.Unlock()
+
+		return mcp.NewToolResultText(fmt.Sprintf("Deleted %d memories for %s (%s).", len(toDelete), scope, targetID)), nil
+	})
+
+	// Start stdio server
+	if err := server.ServeStdio(s); err != nil {
+		log.Fatalf("Server Error: %v", err)
 	}
 }

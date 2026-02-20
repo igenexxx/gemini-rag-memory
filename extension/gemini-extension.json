@@ -1,11 +1,11 @@
 {
   "name": "rag-memory",
-  "version": "1.0.0",
-  "description": "Provides RAG tools via MCP",
+  "version": "2.2.0",
+  "description": "Provides Robust RAG tools via Stdio MCP",
   "mcpServers": {
-    "memory-server": {
-      "transport": "sse",
-      "url": "http://localhost:8080/sse"
+    "memory": {
+      "command": "/home/zhenya/projects/personal/rag_agent_knowledge/init/server/server",
+      "args": []
     }
   }
 }

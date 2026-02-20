@@ -4,37 +4,50 @@ BASE_DIR="$(cd "$(dirname "$0")" && pwd)"
 SERVER_DIR="$BASE_DIR/server"
 EXT_DIR="$BASE_DIR/extension"
 
-echo "🤖 Запуск Gemini RAG Agent..."
+echo "🤖 Initializing MemoryArchitect (Stdio Edition)..."
 
-# 1. Проверка Docker
-if ! docker info > /dev/null 2>&1; then
-    echo "❌ Ошибка: Docker не запущен."
+# 1. Build the Go server
+echo "🔨 Building Go server..."
+cd "$SERVER_DIR"
+# Ensure dependencies are tidy
+go mod tidy
+# Build for local platform
+go build -o server cmd/main.go
+if [ $? -ne 0 ]; then
+    echo "❌ Server build failed."
     exit 1
 fi
+echo "✅ Server built successfully at $SERVER_DIR/server."
 
-# 2. Запуск сервера памяти
-if ! docker compose -f "$SERVER_DIR/docker-compose.yml" ps | grep -q "mcp-server"; then
-    echo "🔄 Поднимаем сервер памяти..."
-    docker compose -f "$SERVER_DIR/docker-compose.yml" up -d --build --pull always
-    sleep 5
-else
-    echo "✅ Сервер памяти работает."
+# 2. Build the Extension
+echo "🔨 Building Extension..."
+cd "$EXT_DIR"
+npm install --silent
+npm run build --silent
+if [ $? -ne 0 ]; then
+    echo "❌ Extension build failed."
+    exit 1
 fi
+echo "✅ Extension built successfully."
 
-# 3. Регистрация сервера в CLI (если еще нет)
-if ! gemini mcp list | grep -q "memory"; then
-    echo "➕ Регистрируем сервер 'memory'..."
-    gemini mcp add memory --url http://localhost:8080/sse
-fi
+# 3. Synchronize Extension with CLI
+echo "🔄 Synchronizing extension..."
+rm -rf /home/zhenya/.gemini/extensions/rag-memory/*
+cp -r "$EXT_DIR"/* /home/zhenya/.gemini/extensions/rag-memory/
+echo "✅ Extension copied to /home/zhenya/.gemini/extensions/rag-memory/."
 
-echo "🚀 Запуск чата..."
+# 4. Clean up old memory server registration (it was using SSE)
+gemini mcp remove memory-server --quiet > /dev/null 2>&1 || true
+gemini mcp remove memory --quiet > /dev/null 2>&1 || true
 
-# 4. Запуск. 
-# Мы используем --extensions для подключения инструментов.
-# Чтобы активировать конкретный скилл 'MemoryArchitect' из SKILL.md,
-# мы даем начальную команду "use skill MemoryArchitect".
-# Это самый надежный способ для вашей версии CLI.
+# 5. Add memory server with stdio
+echo "➕ Registering stdio memory server..."
+gemini mcp add memory --command "$SERVER_DIR/server"
 
+echo "🚀 Launching Gemini CLI with MemoryArchitect..."
+
+# Use the installed extension and prompt to activate the skill
+export MEMORY_SERVER_PATH="$SERVER_DIR/server"
 gemini \
   --extensions "$EXT_DIR/dist/index.js" \
-  --prompt-interactive "System: Use skill 'MemoryArchitect'. Confirm that you are ready to use the vector database."
+  --prompt-interactive "System: Use skill 'memory-architect-skill'. Recover past rules with 'query_memory' and confirm your connection to the stdio database."
