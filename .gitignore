@@ -1,2 +1,16 @@
 node_modules/
 dist/
+.memory-env
+memory.json
+server/memory.json
+server/server
+server/server.log
+verification.log
+*.skill
+.memory-env
+memory.json
+server/memory.json
+server/server
+server/server.log
+verification.log
+*.skill

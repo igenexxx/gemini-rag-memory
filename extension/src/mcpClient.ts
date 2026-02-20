@@ -2,18 +2,32 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
+// Utility to parse command string into parts, handling quotes
+function parseCommand(cmd: string): { command: string, args: string[] } {
+  const parts = cmd.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+  const cleanParts = parts.map(p => p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1) : p);
+  
+  if (cleanParts.length === 0) return { command: "", args: [] };
+  return {
+    command: cleanParts[0],
+    args: cleanParts.slice(1)
+  };
+}
+
 export class McpService {
   private client: Client;
   private transport: StdioClientTransport;
   private isConnected = false;
   private connectionPromise: Promise<void> | null = null;
 
-  constructor(command: string, args: string[]) {
+  constructor(commandStr: string) {
+    const { command, args } = parseCommand(commandStr);
+    
+    // We need to pass environment variables that the extension might need, 
+    // though for Docker stdio, the host environment is less critical than the container's.
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined) {
-        env[key] = value;
-      }
+      if (value !== undefined) env[key] = value;
     }
 
     this.transport = new StdioClientTransport({
@@ -21,6 +35,7 @@ export class McpService {
       args: args,
       env: env
     });
+
     this.client = new Client(
       { name: "memory-architect-ext", version: "2.2.0" },
       { capabilities: {} }
@@ -37,7 +52,7 @@ export class McpService {
           process.stderr.write(`Connecting to MCP server (Attempt ${attempt}/${retries})...\n`);
           
           const timeoutPromise = new Promise((_, reject) => 
-            setTimeout(() => reject(new Error("Connection timeout")), 5000)
+            setTimeout(() => reject(new Error("Connection timeout")), 10000)
           );
 
           await Promise.race([
@@ -92,5 +107,7 @@ export class McpService {
   }
 }
 
-const serverPath = process.env.MEMORY_SERVER_PATH || "/home/zhenya/projects/personal/rag_agent_knowledge/init/server/server";
-export const mcpService = new McpService(serverPath, []);
+const defaultCommand = "/home/zhenya/projects/personal/rag_agent_knowledge/init/server/server";
+const commandStr = process.env.MEMORY_SERVER_PATH || defaultCommand;
+
+export const mcpService = new McpService(commandStr);
