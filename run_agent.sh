@@ -32,9 +32,9 @@ echo "✅ Extension built successfully."
 
 # 3. Synchronize Extension with CLI
 echo "🔄 Synchronizing extension..."
-rm -rf /home/zhenya/.gemini/extensions/rag-memory/*
-cp -r "$EXT_DIR"/* /home/zhenya/.gemini/extensions/rag-memory/
-echo "✅ Extension copied to /home/zhenya/.gemini/extensions/rag-memory/."
+rm -rf "$HOME/.gemini/extensions/rag-memory"/*
+cp -r "$EXT_DIR"/* "$HOME/.gemini/extensions/rag-memory/"
+echo "✅ Extension copied to $HOME/.gemini/extensions/rag-memory/."
 
 # 4. Clean up old memory server registration (it was using SSE)
 gemini mcp remove memory-server --quiet > /dev/null 2>&1 || true

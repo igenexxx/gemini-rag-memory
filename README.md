@@ -1,30 +1,52 @@
-# 🧠 MemoryArchitect
+# Generic Data Extension for Gemini CLI
 
-**MemoryArchitect** is an advanced AI coding assistant equipped with a multi-tiered, persistent vector database (via MCP) and an automated reflection protocol (the **Ralph Loop**) for long-term knowledge retention.
+A persistent key-value data store for [Gemini CLI](https://github.com/google-gemini/gemini-cli), implemented as a native extension with a Go-based MCP server. Store and retrieve context across sessions — no Docker, no cloud, no setup beyond a single command.
 
-Unlike standard agents that rely on ephemeral file-based context, MemoryArchitect uses a robust, Dockerized Go server to store and retrieve project rules, architectural decisions, and task history.
+## How it works
 
----
+- A Go binary (`mcp-server`) runs as an MCP stdio server, exposing four tools: `save_data`, `query_data`, `get_all_data`, `delete_data`.
+- Gemini CLI's native extension system spawns the binary automatically when you start `gemini`.
+- Data is persisted to `data.json` in the extension directory.
+- A `GEMINI.md` context file and skill (`generic-data-skill`) guide the model on when and how to use the tools.
 
-## 🚀 Quick Start
+## Prerequisites
 
-### 1. Prerequisites
-- **Docker**: For running the memory server in a minimal, isolated container.
-- **Node.js**: For the Gemini CLI extension.
-- **Go 1.25+**: Only if you wish to build the server binary locally without Docker.
+- [Go 1.21+](https://go.dev/dl/)
+- [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`npm install -g @google/gemini-cli`)
 
-### 2. Installation
-Run the distribution setup script to build the Docker image and prepare the extension:
+## Install
+
 ```bash
-chmod +x setup_dist.sh
-./setup_dist.sh
+git clone <this-repo>
+cd <repo-dir>
+chmod +x install.sh && ./install.sh
 ```
-*The script will prompt you for an optional `GITHUB_TOKEN` or other secrets, which will be stored in a local `.memory-env` file and propagated to the container.*
 
-### 3. Usage
-Launch the Gemini CLI with the MemoryArchitect skill and Dockerized backend:
+That's it. The script:
+1. Builds the Go MCP server binary into `extension/mcp-server`
+2. Links the extension with `gemini extensions link`
+
+Then just run:
 ```bash
-./run_dist.sh
+gemini
+```
+
+The `save_data`, `query_data`, `get_all_data`, and `delete_data` tools are available immediately.
+
+## Alternative: npm install
+
+If you prefer npm:
+
+```bash
+cd extension
+npm install          # triggers postinstall → builds Go binary
+gemini extensions link .
+```
+
+## Uninstall
+
+```bash
+gemini extensions unlink generic-data
 ```
 
 ---

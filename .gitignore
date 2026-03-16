@@ -1,16 +1,25 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
-.memory-env
-memory.json
-server/memory.json
 server/server
-server/server.log
-verification.log
-*.skill
-.memory-env
+server/mcp-server
+extension/mcp-server
+
+# Database / data files
+data.json
 memory.json
-server/memory.json
-server/server
-server/server.log
-verification.log
+
+# Log files
+*.log
+
+# Secrets and local environment
+.memory-env
+
+# Local Gemini CLI settings (contain machine-specific paths)
+.gemini/settings.json
+**/.gemini/settings.json
+
+# Packaged skill bundles
 *.skill

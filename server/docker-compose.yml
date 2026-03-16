@@ -4,15 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
     ports: ["8080:8080"]
-    environment: ["CHROMA_URL=http://chromadb:8000"]
-    depends_on: ["chromadb"]
-    networks: ["rag-net"]
-  chromadb:
-    image: chromadb/chroma:latest
-    volumes: ["chroma_data:/chroma/chroma"]
-    ports: ["8000:8000"]
-    networks: ["rag-net"]
-volumes:
-  chroma_data:
+    volumes: ["./data.json:/root/data.json"]
+    networks: ["mcp-net"]
 networks:
-  rag-net:
+  mcp-net:

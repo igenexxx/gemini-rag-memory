@@ -44,9 +44,9 @@ cd ..
 
 # 4. Synchronize extension to ~/.gemini/extensions
 echo "🔄 Synchronizing extension with Gemini CLI..."
-mkdir -p "/home/zhenya/.gemini/extensions/rag-memory"
-rm -rf /home/zhenya/.gemini/extensions/rag-memory/*
-cp -r extension/* /home/zhenya/.gemini/extensions/rag-memory/
+mkdir -p "$HOME/.gemini/extensions/rag-memory"
+rm -rf "$HOME/.gemini/extensions/rag-memory"/*
+cp -r extension/* "$HOME/.gemini/extensions/rag-memory/"
 echo "✅ Extension synchronized."
 
 # 5. Create a helper for the run command

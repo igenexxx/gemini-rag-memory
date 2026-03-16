@@ -1,11 +1,13 @@
 {
-  "name": "rag-memory",
+  "name": "generic-data",
   "version": "2.2.0",
-  "description": "Provides Robust RAG tools via Stdio MCP",
+  "description": "Persistent key-value data store for Gemini CLI",
+  "contextFileName": "GEMINI.md",
   "mcpServers": {
-    "memory": {
-      "command": "/home/zhenya/projects/personal/rag_agent_knowledge/init/server/server",
-      "args": []
+    "generic-data": {
+      "command": "${extensionPath}${/}mcp-server",
+      "args": ["-transport=stdio"],
+      "cwd": "${extensionPath}"
     }
   }
 }

@@ -193,7 +193,7 @@ npm run build --silent
 # 8. Packaging and Installation
 echo "📦 Packaging skill..."
 # Package to the current directory (extension root)
-node /home/zhenya/.nvm/versions/node/v25.2.1/lib/node_modules/@google/gemini-cli/node_modules/@google/gemini-cli-core/dist/src/skills/builtin/skill-creator/scripts/package_skill.cjs skills/memory-architect-skill .
+node "$(npm root -g)/@google/gemini-cli/node_modules/@google/gemini-cli-core/dist/src/skills/builtin/skill-creator/scripts/package_skill.cjs" skills/memory-architect-skill .
 
 # Move it to the project root
 mv memory-architect-skill.skill ../
