@@ -1,129 +1,125 @@
-# Gemini CLI RAG Memory Extension
+# Universal RAG Memory MCP Server
 
-A persistent, semantic memory extension for [Gemini CLI](https://github.com/google-gemini/gemini-cli). Unlike the built-in `save_memory` tool (which dumps everything into the context window), this extension stores data in a local **ChromaDB vector database** (running in Docker) and retrieves only what's relevant via **cosine similarity search** — no context bloat, no degradation as your knowledge base grows.
+A universal, persistent, semantic memory server for AI assistants and IDEs, implementing the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). 
 
-No cloud required. Gradients and local embeddings on CPU. One command to install.
+This server provides a central, semantic memory bank that can be shared across all your development environments (e.g., **Cursor**, **Claude Desktop**, **Zed**, and **Gemini CLI**). It stores developer preferences, project rules, solved tickets, and debug history in a local **ChromaDB vector database** (running in Docker) and retrieves relevant context on-demand via **cosine similarity search**.
 
-## How it differs from built-in Gemini memory
+## Key Features
 
-| Feature | Built-in `save_memory` | This extension |
-|---|---|---|
-| **Storage** | Markdown file appended to `GEMINI.md` | ChromaDB in Docker (persisted via Docker volumes) |
-| **Retrieval** | Whole file injected into every session | Semantic similarity query, on-demand |
-| **Scale** | Degrades as it grows (context bloat) | Scales — only top-K relevant items returned |
-| **Scope** | Global only | `task` / `project` / `global` + `target_id` |
-| **Search** | None (model reads everything) | Cosine similarity with % scores |
+* **Multi-Environment Sharing**: Connect Cursor, Claude Desktop, and CLI clients to the same local memory database.
+* **Semantic Retrieval**: Search memory via cosine similarity with percentage similarity metrics instead of simple keyword matching.
+* **Memory Scoping**: Group rules and facts by `task` (ephemeral logs), `project` (repository-specific patterns), or `global` (universal preferences).
+* **Automated Embedding Setup**: Automatically detects local **Ollama** models (defaults to `nomic-embed-text`) and automatically **downloads** the model if it is missing, falling back to local consistent hashing in offline modes.
+* **Dual Transport**: Supports standard `stdio` (pipe) transport for local assistants and `sse` (HTTP server) for remote/containerized execution.
 
-## How it works
-
-- A Go binary (`mcp-server`) runs as an MCP stdio server, spawned automatically by Gemini CLI.
-- Items are embedded and stored directly in a persistent **ChromaDB** container.
-- `query_data` performs semantic search — results ranked by similarity, not keyword match.
-- A `GEMINI.md` context file and skill guide the model on when and how to use the tools.
-
-### Embedding backends (auto-selected in priority order)
-
-1. **Ollama `nomic-embed-text`** — if Ollama is running locally (semantic, local). At startup, the server automatically checks if the model is locally loaded, and if not, **automatically pulls it** from the Ollama library.
-2. **Hash-based fallback** — always available, no external API keys or Docker dependencies required for offline testing (Go-native consistent hashing).
+---
 
 ## Prerequisites
 
-- [Go 1.25+](https://go.dev/dl/)
-- Docker & Docker Compose
-- [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`npm install -g @google/gemini-cli`)
-- *Optional:* Ollama running locally (for local semantic embeddings)
+* [Go 1.25+](https://go.dev/dl/)
+* Docker & Docker Compose
+* *Optional:* Ollama running locally (for CPU-based local semantic embeddings)
 
-## Install
+---
 
-1. Start the ChromaDB container:
-   ```bash
-   docker compose -f server/docker-compose.yml up -d chromadb
-   ```
+## Quick Start
 
-2. Run the installation script:
-   ```bash
-   chmod +x install.sh && ./install.sh
-   ```
-
-The script builds the Go binary into `server/mcp-server` and links the extension with `gemini extensions link`.
-
-Then just run:
+### 1. Run ChromaDB
+Start the persistent ChromaDB container in the background:
 ```bash
-gemini
+docker compose -f server/docker-compose.yml up -d chromadb
 ```
 
-The `save_data`, `query_data`, `get_all_data`, and `delete_data` tools are immediately available.
-
-## Uninstall
-
+### 2. Build the MCP Server
+Compile the Go MCP server binary:
 ```bash
-gemini extensions unlink generic-data
+cd server
+go build -o mcp-server cmd/main.go
+```
+
+### 3. Connect to your MCP Client
+
+#### A. Claude Desktop
+Add this to your Claude Desktop configuration file (typically `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS or `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
+
+```json
+{
+  "mcpServers": {
+    "rag-memory": {
+      "command": "/absolute/path/to/server/mcp-server",
+      "args": ["-transport=stdio"],
+      "env": {
+        "CHROMA_URL": "http://localhost:8000"
+      }
+    }
+  }
+}
+```
+
+#### B. Cursor IDE
+1. Open Cursor Settings -> **Beta** -> **MCP**.
+2. Click **+ Add New MCP Server**.
+3. Fill in:
+   - **Name**: `rag-memory`
+   - **Type**: `stdio`
+   - **Command**: `/absolute/path/to/server/mcp-server -transport=stdio`
+
+#### C. Gemini CLI
+To link as a Gemini CLI extension:
+```bash
+chmod +x install.sh && ./install.sh
 ```
 
 ---
 
-## Memory scopes
+## Memory Scopes
 
-Every item is stored with a `scope` and optional `target_id`:
+Memory entries are stored with a `scope` and an optional `target_id`:
 
 | Scope | Purpose | Example `target_id` |
 |---|---|---|
-| `task` | Ephemeral — debug logs, investigation notes | `TASK-101`, `fix-cors-bug` |
-| `project` | Persistent — patterns, rules, solved issues | `my-api`, `frontend` |
-| `global` | Universal preferences across all projects | *(empty)* |
+| `task` | Ephemeral data — debug logs, terminal commands, active research | `TASK-101`, `fix-cors-bug` |
+| `project` | Persistent guidelines — coding styles, database setups, CI configs | `my-api`, `frontend` |
+| `global` | Universal rules — natural language preferences, editor configs | *(empty)* |
+
+### The Wrap-up consolidation Loop
+At the end of any task, prompt your AI assistant to run a wrap-up:
+1. **Retrieve** all `task` items for the active `target_id` (using `get_all_data`).
+2. **Consolidate** — extract root causes, solutions, and reusable rules.
+3. **Promote** — save the resulting rule to `project` or `global` scope (using `save_data`).
+4. **Cleanup** — delete the raw task logs (using `delete_data`) to prevent context bloat.
 
 ---
 
-## The Wrap-up Loop
+## MCP Tools Provided
 
-At the end of a task, trigger a consolidation:
-
-**Trigger**: `Task complete`, `Wrap up`, or `/wrapup <task_id>`
-
-1. **Retrieve** all `task` scope items for the given ID
-2. **Compress** — extract root cause and key solution
-3. **Promote** — save a concise rule to `project` scope
-4. **Cleanup** — delete raw task logs to prevent bloat
-
----
-
-## MCP Tools
-
-| Tool | Description | Parameters |
-|---|---|---|
-| `save_data` | Embed and store an item | `content`, `scope`, `target_id`, `tags` |
-| `query_data` | Semantic similarity search | `query`, `scope` (opt), `target_id` (opt) |
-| `get_all_data` | List all items for a scope/target | `scope`, `target_id` |
-| `delete_data` | Delete all items for a scope/target | `scope`, `target_id` |
+* **`save_data`**: Persist a text item under a given scope and target.
+  - *Arguments*: `content` (string, required), `scope` (string, required), `target_id` (string, optional), `tags` (string, optional)
+* **`query_data`**: Query stored data using semantic similarity (cosine distance).
+  - *Arguments*: `query` (string, required), `scope` (string, optional), `target_id` (string, optional)
+* **`get_all_data`**: Retrieve all records matching a specific scope and target ID.
+  - *Arguments*: `scope` (string, required), `target_id` (string, required)
+* **`delete_data`**: Delete all memory entries for a specific scope and target ID.
+  - *Arguments*: `scope` (string, required), `target_id` (string, required)
 
 ---
 
 ## Verification & Testing
 
-We provide robust, automated test suites to verify compile and runtime functionality:
+We include automated scripts to verify both stdio transport and full functional operations:
 
-1. **Unit Tests**: Check Go logic mock databases:
-   ```bash
-   cd server && go test -v ./...
-   ```
+```bash
+# 1. Run unit tests with database stubs
+cd server && go test -v ./...
 
-2. **Server Heartbeat Check**: Verifies compile and basic stdio JSON-RPC initialization:
-   ```bash
-   ./verify_server.sh
-   ```
+# 2. Test basic stdio JSON-RPC initialization
+./verify_server.sh
 
-3. **Full Integration Scenario**: Starts ChromaDB, compiles the server, and runs a sequential save -> query -> delete pipeline over stdio using coprocesses:
-   ```bash
-   ./verify_integration.sh
-   ```
+# 3. Run a complete sequential integration scenario (write -> search -> delete)
+./verify_integration.sh
+```
 
-## Data storage
+## Data Storage
 
-- Vector index & metadata: Persisted via Docker volume `chroma_data` inside ChromaDB.
-- Legacy migration: if `data.json` exists from an older version, items are automatically migrated to ChromaDB on the first startup, and the source file is safely truncated to `{}`.
-
-## Troubleshooting
-
-- **ChromaDB connection issues**: Ensure the ChromaDB container is running by typing `docker ps`.
-- **Model pull failures**: Pulling `nomic-embed-text` requires an internet connection during the first run. If it fails or times out, the server falls back to consistent hashing.
-- **WSL 2 Docker Desktop Errors**: If you encounter credential helper issues under WSL, run `./verify_integration.sh` which automatically isolates `DOCKER_CONFIG`.
+* All memory and vectors are persisted inside the `chroma_data` Docker volume.
+* **Migration**: If a legacy `data.json` file is found in the project root, the server automatically migrates its contents to ChromaDB on startup and truncates the file to `{}`.
