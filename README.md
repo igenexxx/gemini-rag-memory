@@ -1,46 +1,51 @@
 # Gemini CLI RAG Memory Extension
 
-A persistent, semantic memory extension for [Gemini CLI](https://github.com/google-gemini/gemini-cli). Unlike the built-in `save_memory` tool (which dumps everything into the context window), this extension stores data in a local **vector database** and retrieves only what's relevant via **cosine similarity search** — no context bloat, no degradation as your knowledge base grows.
+A persistent, semantic memory extension for [Gemini CLI](https://github.com/google-gemini/gemini-cli). Unlike the built-in `save_memory` tool (which dumps everything into the context window), this extension stores data in a local **ChromaDB vector database** (running in Docker) and retrieves only what's relevant via **cosine similarity search** — no context bloat, no degradation as your knowledge base grows.
 
-No Docker. No cloud. No API keys required (falls back gracefully). One command to install.
+No cloud required. Gradients and local embeddings on CPU. One command to install.
 
 ## How it differs from built-in Gemini memory
 
-| | Built-in `save_memory` | This extension |
+| Feature | Built-in `save_memory` | This extension |
 |---|---|---|
-| Storage | Markdown file appended to `GEMINI.md` | Vector DB (chromem-go, persisted to disk) |
-| Retrieval | Whole file injected into every session | Semantic similarity query, on-demand |
-| Scale | Degrades as it grows (context bloat) | Scales — only top-K relevant items returned |
-| Scope | Global only | `task` / `project` / `global` + `target_id` |
-| Search | None (model reads everything) | Cosine similarity with % scores |
+| **Storage** | Markdown file appended to `GEMINI.md` | ChromaDB in Docker (persisted via Docker volumes) |
+| **Retrieval** | Whole file injected into every session | Semantic similarity query, on-demand |
+| **Scale** | Degrades as it grows (context bloat) | Scales — only top-K relevant items returned |
+| **Scope** | Global only | `task` / `project` / `global` + `target_id` |
+| **Search** | None (model reads everything) | Cosine similarity with % scores |
 
 ## How it works
 
 - A Go binary (`mcp-server`) runs as an MCP stdio server, spawned automatically by Gemini CLI.
-- Items are embedded and stored in a local [chromem-go](https://github.com/philippgille/chromem-go) vector database.
+- Items are embedded and stored directly in a persistent **ChromaDB** container.
 - `query_data` performs semantic search — results ranked by similarity, not keyword match.
 - A `GEMINI.md` context file and skill guide the model on when and how to use the tools.
 
 ### Embedding backends (auto-selected in priority order)
 
-1. **Gemini `text-embedding-004`** — if `GEMINI_API_KEY` is set (768-dim, true semantic)
-2. **Ollama `nomic-embed-text`** — if Ollama is running locally (semantic, no API key)
-3. **Hash-based fallback** — always available, no dependencies (512-dim, bigram bag-of-words)
+1. **Ollama `nomic-embed-text`** — if Ollama is running locally (semantic, local). At startup, the server automatically checks if the model is locally loaded, and if not, **automatically pulls it** from the Ollama library.
+2. **Hash-based fallback** — always available, no external API keys or Docker dependencies required for offline testing (Go-native consistent hashing).
 
 ## Prerequisites
 
-- [Go 1.21+](https://go.dev/dl/)
+- [Go 1.25+](https://go.dev/dl/)
+- Docker & Docker Compose
 - [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`npm install -g @google/gemini-cli`)
+- *Optional:* Ollama running locally (for local semantic embeddings)
 
 ## Install
 
-```bash
-git clone https://github.com/igenexxx/gemini-rag-memory
-cd gemini-rag-memory
-chmod +x install.sh && ./install.sh
-```
+1. Start the ChromaDB container:
+   ```bash
+   docker compose -f server/docker-compose.yml up -d chromadb
+   ```
 
-The script builds the Go binary into `extension/mcp-server` and links the extension with `gemini extensions link`.
+2. Run the installation script:
+   ```bash
+   chmod +x install.sh && ./install.sh
+   ```
+
+The script builds the Go binary into `server/mcp-server` and links the extension with `gemini extensions link`.
 
 Then just run:
 ```bash
@@ -93,14 +98,32 @@ At the end of a task, trigger a consolidation:
 
 ---
 
+## Verification & Testing
+
+We provide robust, automated test suites to verify compile and runtime functionality:
+
+1. **Unit Tests**: Check Go logic mock databases:
+   ```bash
+   cd server && go test -v ./...
+   ```
+
+2. **Server Heartbeat Check**: Verifies compile and basic stdio JSON-RPC initialization:
+   ```bash
+   ./verify_server.sh
+   ```
+
+3. **Full Integration Scenario**: Starts ChromaDB, compiles the server, and runs a sequential save -> query -> delete pipeline over stdio using coprocesses:
+   ```bash
+   ./verify_integration.sh
+   ```
+
 ## Data storage
 
-- Vector index: `extension/chromem-data/` (chromem-go persistent DB)
-- Metadata sidecar: `extension/metadata.json` (for exact-match listing and deletion)
-- Legacy migration: if `data.json` exists from an older version, items are automatically re-embedded and migrated on first run
+- Vector index & metadata: Persisted via Docker volume `chroma_data` inside ChromaDB.
+- Legacy migration: if `data.json` exists from an older version, items are automatically migrated to ChromaDB on the first startup, and the source file is safely truncated to `{}`.
 
 ## Troubleshooting
 
-- **Wrong embedding quality**: Set `GEMINI_API_KEY` for true semantic search; check startup logs to see which backend was selected.
-- **Extension not found**: Run `gemini extensions list` to confirm it's linked; re-run `install.sh` if needed.
-- **Build fails**: Ensure Go 1.21+ is installed (`go version`).
+- **ChromaDB connection issues**: Ensure the ChromaDB container is running by typing `docker ps`.
+- **Model pull failures**: Pulling `nomic-embed-text` requires an internet connection during the first run. If it fails or times out, the server falls back to consistent hashing.
+- **WSL 2 Docker Desktop Errors**: If you encounter credential helper issues under WSL, run `./verify_integration.sh` which automatically isolates `DOCKER_CONFIG`.
